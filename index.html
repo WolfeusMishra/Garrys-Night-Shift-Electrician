@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#263044">
+<title>Garry's Night Shift Electrician</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#252d3a;--paper:#f3ebd8;--gold:#ffc764}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px system-ui,sans-serif}
+main,footer{width:min(1120px,calc(100% - 28px));margin:auto}
+header{display:flex;gap:12px 24px;justify-content:space-between;align-items:end;flex-wrap:wrap;padding:22px 0 15px}
+h1,p{margin:0}h1{font:900 clamp(38px,7vw,78px)/.82 system-ui,sans-serif;letter-spacing:-.09em}
+h1 span{font-weight:500;letter-spacing:-.06em}
+header p{max-width:320px;font-size:14px;line-height:1.35}
+.shell{background:#242d3f;border:3px solid var(--ink);border-radius:14px;overflow:hidden;box-shadow:0 6px 0 #c9bda4;color:#fff3dc}
+.hud{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 14px;background:#171d2a;font:700 12px ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em}
+#progress{color:var(--gold)}
+.clock{min-width:84px;text-align:center;color:var(--gold);font-variant-numeric:tabular-nums}
+.clock.urgent{color:#ff9386}
+.time-track{height:4px;background:#2e3448}.time-track i{display:block;height:100%;width:100%;background:linear-gradient(90deg,#a3a9e7,#ffca77)}
+@media(max-width:520px){#location{display:none}.hud{font-size:10px;gap:6px}.clock{min-width:64px}}
+.stage{position:relative;background:#343753}
+canvas{display:block;width:100%;height:clamp(255px,49vw,540px)}
+.board{position:absolute;inset:0;display:grid;place-items:center;padding:14px;background:#171d2a72}
+.board[hidden]{display:none}
+.ticket{width:min(100%,390px);padding:clamp(14px,3vw,29px);background:var(--paper);color:var(--ink);border:3px solid var(--ink);border-radius:4px;box-shadow:7px 7px 0 #161c2a;transform:rotate(-1.5deg)}
+.ticket small{font:800 11px ui-monospace,monospace;text-transform:uppercase;letter-spacing:.13em}
+.ticket h2{font-size:clamp(25px,5vw,43px);line-height:.98;letter-spacing:-.065em;margin:9px 0}
+.ticket p{line-height:1.4;font-size:14px}
+button{font:700 14px system-ui,sans-serif;cursor:pointer;border-radius:5px}
+button:focus-visible{outline:3px solid #ed9c24;outline-offset:3px}
+#start{margin-top:13px;padding:9px 17px;background:var(--gold);border:2px solid var(--ink);color:var(--ink)}
+.controls{display:flex;justify-content:space-between;gap:9px;padding:9px 12px;background:#171d2a;touch-action:none}
+.controls div{display:flex;gap:8px}
+.controls button,.hud button{background:#333f55;color:#fff3dc;border:1px solid #77839c;padding:7px 12px;min-width:43px}
+.controls button{min-height:42px}
+.controls button:active,.controls button.held{background:var(--gold);color:#202534}
+.controls #repair{border-color:var(--gold);color:var(--gold)}
+#status{min-height:23px;padding:10px 0 0;font-size:14px}
+footer{font-size:12px;text-align:center;padding:13px 0 17px}
+kbd{font:11px ui-monospace,monospace;color:#c8d2e2;margin-left:4px}
+@media(max-width:480px){header{padding-top:16px}header p{font-size:12px}.hud{padding-inline:8px}.controls{padding-inline:8px}.controls button{padding-inline:7px}kbd{display:none}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Night <span>Grid</span></h1><p>Garry the electrician got the late call. Restore the dark blocks before sunrise.</p></header>
+<section class="shell" aria-label="Night Grid game">
+<div class="hud"><span id="level"></span><span id="progress"></span><time id="clock" class="clock" datetime="01:00">1:00 AM</time><span id="location">Depot</span><button id="pause" disabled>Pause</button></div>
+<div class="time-track" aria-hidden="true"><i id="time-bar"></i></div>
+<div class="stage">
+<canvas aria-label="Side-scrolling city. Guide Garry through the service blocks and repair three substations."></canvas>
+<div class="board" id="board">
+<div class="ticket"><small id="ticket-label">After-hours work order</small><h2 id="ticket-title">Garry, you’re up.</h2><p id="ticket-copy">Jump the sparking pavement and restore every block by 6 AM. At each cabinet, tap Repair when the needle enters the gold band.</p><button id="start">Clock in</button></div>
+</div>
+</div>
+<div class="controls" aria-label="Game controls">
+<div><button id="left" aria-label="Move left">◀ <kbd>A</kbd></button><button id="right" aria-label="Move right">▶ <kbd>D</kbd></button></div>
+<div><button id="jump">Jump <kbd>Space</kbd></button><button id="repair">Repair <kbd>E</kbd></button></div>
+</div>
+</section>
+<p id="status" role="status">Use the keyboard or the controls below the street.</p>
+</main>
+<footer>developed by Wolfeus LakeHouse</footer>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const canvas = document.querySelector('canvas');
+const ctx = canvas.getContext('2d');
+const ground = 311;
+const totalLevels = 100;
+const saveKey = 'night-grid-unlocked-shift';
+const blocks = [
+  ['Laundry Row','WASH'], ['The Arcade','ARCADE'], ['Moonline Station','MOONLINE'],
+  ['Foundry Lane','FOUNDRY'], ['Penny Wharf','PENNY WHARF'], ['Fox Market','FOX MARKET'],
+  ['Beacon Cinema','BEACON'], ['Ash Street','ASH STREET'], ['Bell Exchange','BELL EXCH.'],
+  ['Juniper Square','JUNIPER'], ['North Quay','NORTH QUAY'], ['Observatory Hill','OBSERVATORY']
+];
+let level = 1;
+let unlocked = readProgress();
+let cityEnd = 0;
+let jobs = [];
+let hazards = [];
+let crates = [];
+let shiftSeconds = 300;
+let shiftElapsed = 0;
+
+function readProgress() {
+  try {
+    const saved = Number(localStorage.getItem(saveKey));
+    return Number.isInteger(saved) ? Math.max(1,Math.min(totalLevels,saved)) : 1;
+  } catch {
+    return 1;
+  }
+}
+
+function saveProgress() {
+  try {
+    localStorage.setItem(saveKey,String(unlocked));
+  } catch {
+    // The campaign still works for this session if storage is unavailable.
+  }
+}
+
+function generateShift(number) {
+  let seed = Math.imul(number,0x9e3779b1) >>> 0;
+  function roll(min,max) {
+    seed = (Math.imul(seed,1664525) + 1013904223) >>> 0;
+    return min + Math.floor(seed / 4294967296 * (max-min+1));
+  }
+
+  jobs = [];
+  hazards = [];
+  crates = [];
+  const count = 3 + Math.floor((number-1)/12);
+  const tier = Math.floor((number-1)/10);
+  let position = 110;
+  for (let index=0; index<count; index++) {
+    const obstacles = Math.min(5,1 + Math.floor(tier/2) + (index % 3 === 2 ? 1 : 0));
+    for (let obstacle=0; obstacle<obstacles; obstacle++) {
+      position += roll(152,190);
+      const width = roll(42 + tier*4,65 + tier*5);
+      hazards.push({x:position,w:width,job:index});
+      position += width;
+    }
+    position += roll(100,148);
+    if (roll(0,2) > 0) crates.push({x:position-55,w:roll(31,43),h:roll(23,39)});
+    position += roll(61,100);
+
+    const [name,sign] = blocks[(index + (number-1)*5) % blocks.length];
+    const low = roll(22,54)/100;
+    const bandWidth = .34 - tier*.019;
+    jobs.push({x:position,name,sign,band:[low,low+bandWidth],speed:1.24+tier*.075+index*.025,done:false});
+  }
+  cityEnd = position + 250;
+  shiftSeconds = 300 + Math.round((number-1)*1.2);
+  shiftElapsed = 0;
+}
+
+const keys = new Set();
+const touch = new Map();
+const garry = {x:86,y:ground,vy:0,vx:0,face:1,grounded:true};
+let mode = 'briefing';
+let camera = 0;
+let checkpoint = 86;
+let activeJob = null;
+let phase = 0;
+let feedback = 0;
+let jumpBuffer = 0;
+let clock = 0;
+let previous = 0;
+let viewWidth = 720;
+let scale = 1;
+let pixelScale = 1;
+let viewHeight = 408;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+const jobCount = () => jobs.filter(job => job.done).length;
+const needle = () => 1 - Math.abs(1 - phase % 2);
+const nearby = () => jobs.find(job => !job.done && Math.abs(job.x - garry.x) < 48 && garry.y > ground - 50);
+
+function status(message) {
+  if (byId('status').textContent !== message) byId('status').textContent = message;
+}
+
+function clearInput() {
+  keys.clear();
+  touch.clear();
+  jumpBuffer = 0;
+  for (const id of ['left','right']) byId(id).classList.remove('held');
+}
+
+function showBoard(label, title, copy, action) {
+  byId('ticket-label').textContent = label;
+  byId('ticket-title').textContent = title;
+  byId('ticket-copy').textContent = copy;
+  byId('start').textContent = action;
+  byId('board').hidden = false;
+  byId('start').focus({preventScroll:true});
+}
+
+function play() {
+  if (mode !== 'paused') {
+    if (mode === 'briefing') level = unlocked;
+    if (mode === 'complete') level = level === totalLevels ? 1 : level+1;
+    generateShift(level);
+    checkpoint = 86;
+    Object.assign(garry,{x:checkpoint,y:ground,vx:0,vy:0,grounded:true,face:1});
+    activeJob = null;
+    camera = 0;
+    updateHud();
+  }
+  mode = 'playing';
+  previous = performance.now();
+  updateClock();
+  byId('board').hidden = true;
+  byId('pause').disabled = false;
+  status(activeJob ? 'Tap Repair when the needle is in the gold band.' : 'Head right. Jump over the sparking pavement.');
+}
+
+function pause() {
+  if (mode !== 'playing') return;
+  mode = 'paused';
+  clearInput();
+  byId('pause').disabled = true;
+  showBoard('Work order on hold','Taking a breather','Garry will pick up where he left off.','Resume shift');
+}
+
+function updateHud() {
+  const district = garry.x < 280 ? 'Depot' : (jobs.find(job => garry.x <= job.x+80) || jobs[jobs.length-1]).name;
+  byId('level').textContent = 'Shift ' + level + ' / ' + totalLevels;
+  if (byId('location').textContent !== district) byId('location').textContent = district;
+  byId('progress').textContent = jobCount() + ' / ' + jobs.length + ' blocks lit';
+}
+
+function repair() {
+  if (mode !== 'playing') return;
+  if (!activeJob) {
+    activeJob = nearby();
+    if (!activeJob) return;
+    phase = 0;
+    feedback = 0;
+    garry.vx = 0;
+    status('Tap Repair again when the needle is in the gold band. Move away to close the panel.');
+    return;
+  }
+  if (feedback > 0) return;
+  const [low, high] = activeJob.band;
+  if (needle() < low || needle() > high) {
+    feedback = .42;
+    status('Missed the band. Catch the next pass.');
+    return;
+  }
+  const job = activeJob;
+  job.done = true;
+  activeJob = null;
+  checkpoint = Math.max(checkpoint, job.x + 42);
+  updateHud();
+  if (jobCount() === jobs.length) {
+    const finalShift = level === totalLevels;
+    unlocked = Math.max(unlocked,Math.min(totalLevels,level+1));
+    saveProgress();
+    mode = 'complete';
+    clearInput();
+    byId('pause').disabled = true;
+    showBoard('Shift ' + level + ' complete','All lights on.',
+      finalShift ? 'Garry finished all 100 shifts before sunrise.' : 'Every block is back online. Dispatch has another shift ready.',
+      finalShift ? 'Replay from shift 1' : 'Start shift ' + (level+1));
+    status('All ' + jobs.length + ' blocks have power.');
+  } else {
+    status(job.name + ' is back online. Keep moving to the next cabinet.');
+  }
+}
+
+function isHeld(id) {
+  return keys.has(id) || [...touch.values()].includes(id);
+}
+
+function updateClock() {
+  const progress = clamp(shiftElapsed/shiftSeconds,0,1);
+  const minutes = 60 + Math.floor(progress*300);
+  const display = Math.floor(minutes/60) + ':' + String(minutes%60).padStart(2,'0') + ' AM';
+  const clockDisplay = byId('clock');
+  if (clockDisplay.textContent !== display) {
+    clockDisplay.textContent = display;
+    clockDisplay.dateTime = '0' + Math.floor(minutes/60) + ':' + String(minutes%60).padStart(2,'0');
+  }
+  byId('clock').classList.toggle('urgent',minutes >= 330);
+  byId('time-bar').style.width = 100*(1-progress) + '%';
+}
+
+function sunrise() {
+  mode = 'sunrise';
+  clearInput();
+  byId('pause').disabled = true;
+  showBoard('6:00 AM · Shift ' + level,'Sun’s up.',
+    jobCount() + ' of ' + jobs.length + ' blocks came back online. Retry this work order from 1 AM.',
+    'Retry shift ' + level);
+  status('Sunrise ended the shift.');
+}
+
+function step(dt) {
+  if (mode !== 'playing') return;
+  clock += dt;
+  const movement = Number(isHeld('right')) - Number(isHeld('left'));
+  jumpBuffer = Math.max(0, jumpBuffer - dt);
+  if (activeJob && (movement || jumpBuffer)) {
+    activeJob = null;
+    status('Repair panel closed.');
+  }
+  if (activeJob) {
+    phase += dt * activeJob.speed;
+    feedback = Math.max(0, feedback - dt);
+    return;
+  }
+  if (movement) garry.face = movement;
+  garry.vx += (movement * 235 - garry.vx) * Math.min(1, dt * (movement ? 14 : 19));
+  if (jumpBuffer > 0 && garry.grounded) {
+    garry.vy = -425;
+    garry.grounded = false;
+    jumpBuffer = 0;
+  }
+  garry.x = clamp(garry.x + garry.vx * dt, 23, cityEnd - 24);
+  const lastY = garry.y;
+  garry.vy += 1010 * dt;
+  garry.y += garry.vy * dt;
+  garry.grounded = false;
+  const platform = crates.find(crate => garry.x > crate.x - 7 && garry.x < crate.x + crate.w + 7 &&
+    lastY <= ground - crate.h + .1 && garry.y >= ground - crate.h);
+  if (platform || garry.y >= ground) {
+    garry.y = platform ? ground - platform.h : ground;
+    garry.vy = 0;
+    garry.grounded = true;
+  }
+  if (hazards.some(hazard => !jobs[hazard.job].done && garry.x > hazard.x - 6 &&
+    garry.x < hazard.x + hazard.w + 6 && garry.y > ground - 12)) {
+    Object.assign(garry,{x:checkpoint,y:ground,vx:0,vy:0,grounded:true});
+    camera = clamp(checkpoint - viewWidth * .32,0,Math.max(0,cityEnd-viewWidth));
+    status('Garry hit a live patch and returned to the last safe point. Jump earlier on the next run.');
+  }
+  const target = clamp(garry.x - viewWidth * .32,0,Math.max(0,cityEnd-viewWidth));
+  camera += (target - camera) * Math.min(1,dt * 8);
+  const cabinet = nearby();
+  if (cabinet) status(cabinet.name + ' cabinet in reach. Press E or tap Repair.');
+  updateHud();
+}
+
+function rect(x,y,w,h,color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(x,y,w,h);
+}
+function line(points,color,width) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(points[0][0],points[0][1]);
+  for (const [x,y] of points.slice(1)) ctx.lineTo(x,y);
+  ctx.stroke();
+}
+function circle(x,y,r,color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x,y,r,0,Math.PI*2);
+  ctx.fill();
+}
+function label(text,x,y,size,color,align = 'left') {
+  ctx.fillStyle = color;
+  ctx.font = '800 ' + size + 'px ui-monospace, monospace';
+  ctx.textAlign = align;
+  ctx.fillText(text,x,y);
+}
+
+function skyline() {
+  const progress = clamp(shiftElapsed/shiftSeconds,0,1);
+  const dawn = progress ** 3;
+  const sky = ctx.createLinearGradient(0,0,0,ground);
+  sky.addColorStop(0,'#202743');
+  sky.addColorStop(.65,'#434468');
+  sky.addColorStop(1,'#825e79');
+  rect(0,0,viewWidth,viewHeight,sky);
+  ctx.save();
+  ctx.globalAlpha = dawn;
+  const morning = ctx.createLinearGradient(0,0,0,ground);
+  morning.addColorStop(0,'#776f9f');
+  morning.addColorStop(.60,'#db8291');
+  morning.addColorStop(1,'#ffd097');
+  rect(0,0,viewWidth,viewHeight,morning);
+  ctx.globalAlpha = 1-dawn;
+  for (let i=0;i<38;i++) {
+    const x = (i*81+37) % 1320 - (camera*.075)%250;
+    const y = 14 + (i*43)%119;
+    circle(x,y,i % 4 ? 1 : 1.7,'#ffe6c4aa');
+  }
+  const moonX = viewWidth*(.76-.57*progress);
+  const moonY = 48 + 240 * progress ** 1.6;
+  circle(moonX,moonY,25,'#f4e3bb');
+  circle(moonX-9,moonY-6,4,'#d7c8ac');
+  circle(moonX+8,moonY+5,6,'#dbcaad');
+  ctx.globalAlpha = clamp((progress-.69)/.14,0,1);
+  const sunX = viewWidth*(.77+.09*progress);
+  const sunY = 313 - 118 * clamp((progress-.69)/.31,0,1);
+  circle(sunX,sunY,42,'#ffd69846');
+  circle(sunX,sunY,29,'#ffe5a6');
+  ctx.restore();
+  const startTower = Math.floor(camera*.32/72);
+  for (let i=startTower-1;i<startTower+Math.ceil(viewWidth/72)+2;i++) {
+    const x = i*72-camera*.32;
+    const h = 63+(i*43+86)%110;
+    rect(x,270-h,63,h+60,i%2 ? '#514660' : '#49425d');
+    if (i % 4 === 1) line([[x+28,270-h],[x+28,246-h]],'#514660',3);
+  }
+}
+
+function street() {
+  const firstBuilding = Math.max(0,Math.floor(camera/150));
+  const lastBuilding = Math.ceil((camera+viewWidth+25)/150);
+  for (let i=firstBuilding;i<=lastBuilding;i++) {
+    const x = i*150-25;
+    if (x+150 < camera || x > camera+viewWidth) continue;
+    const h = 88+(i*31)%92;
+    const y = ground-h;
+    const palette = ['#3d405a','#514057','#354759','#543f52'];
+    const job = jobs.reduce((closest,item) => Math.abs(item.x-x-70) < Math.abs(closest.x-x-70) ? item : closest, jobs[0]);
+    rect(x,y,141,h,palette[i%palette.length]);
+    rect(x-3,y-5,146,6,'#262638');
+    for (let row=0;row<2;row++) {
+      for (let col=0;col<4;col++) {
+        const wx = x+13+col*32;
+        const wy = y+13+row*24;
+        rect(wx,wy,17,14,'#25283b');
+        rect(wx+2,wy+2,13,10,job?.done ? ((row+col)%2 ? '#f5b47b' : '#ffe1a0') : '#5d5870');
+      }
+    }
+    rect(x+18,ground-29,105,27,'#2a2b40');
+    for (let slat=0;slat<5;slat++) rect(x+21,ground-25+slat*5,99,1,'#575269');
+  }
+  rect(camera,ground,viewWidth,viewHeight-ground,'#272c3c');
+  rect(camera,ground,viewWidth,4,'#c69f90');
+  rect(camera,ground+11,viewWidth,3,'#665a6d');
+  for (let x=Math.floor(camera/76)*76;x<camera+viewWidth;x+=76) rect(x+9,ground+49,34,3,'#ab7b61');
+  for (const crate of crates) {
+    rect(crate.x,ground-crate.h,crate.w,crate.h,'#77554c');
+    rect(crate.x+3,ground-crate.h+3,crate.w-6,crate.h-6,'#a17254');
+    line([[crate.x+4,ground-4],[crate.x+crate.w-4,ground-crate.h+4]],'#6c4d49',3);
+  }
+  for (const hazard of hazards) {
+    const live = !jobs[hazard.job].done;
+    rect(hazard.x,ground-4,hazard.w,5,live ? '#98495b' : '#524a5b');
+    for (let i=0;i<hazard.w;i+=12) {
+      const x = hazard.x+i;
+      line([[x,ground+9],[x+6,ground+3]],live ? '#ffb975' : '#756774',2);
+      if (live) {
+        const rise = 5 + (reducedMotion ? i%8 : (1+Math.sin(clock*11+i))*7);
+        line([[x+2,ground-4],[x+7,ground-rise],[x+4,ground-rise-2],[x+10,ground-rise-7]],'#ffd98c',1.5);
+      }
+    }
+  }
+  for (const job of jobs) {
+    const x = job.x;
+    const lit = job.done;
+    rect(x-56,ground-133,112,25,'#262638');
+    label(job.sign,x,ground-115,13,lit ? '#ffdb8b' : '#baa8bb','center');
+    rect(x-19,ground-54,38,54,'#202936');
+    rect(x-15,ground-50,30,43,lit ? '#587864' : '#74909a');
+    rect(x-11,ground-45,22,13,'#263746');
+    circle(x,ground-39,3,lit ? '#baffb2' : '#ffab69');
+    line([[x+8,ground-24],[x+8,ground-16]],'#263746',3);
+    if (!lit && nearby() === job && !activeJob) {
+      rect(x-39,ground-83,78,20,'#fff0cb');
+      label('REPAIR',x,ground-69,12,'#282b37','center');
+    }
+  }
+}
+
+function drawGarry() {
+  const stride = garry.grounded ? Math.sin(clock*16)*Math.min(9,Math.abs(garry.vx)/24) : 7;
+  ctx.save();
+  ctx.translate(garry.x,garry.y);
+  ctx.scale(garry.face,1);
+  const ink = '#202433';
+  const kneeLift = garry.grounded ? Math.abs(stride)*.45 : 8;
+  line([[0,-18],[-6-stride,-9],[-7-stride,-2-kneeLift]],ink,5);
+  line([[0,-18],[6+stride,-10],[7+stride,-2]],ink,5);
+  line([[0,-37],[0,-18]],ink,6);
+  line([[0,-32],[-8+stride*.6,-25],[-10+stride*.6,-19]],ink,4);
+  line([[0,-32],[8-stride*.6,-27],[12-stride*.6,-29]],ink,4);
+  rect(-5,-31,10,11,'#f58a59');
+  rect(-5,-24,10,2,'#ffe6b0');
+  rect(-9,-20,17,4,'#806149');
+  rect(-11,-19,6,7,'#d69a5d');
+  circle(1,-44,9,ink);
+  circle(2,-44,7,'#ffdbac');
+  circle(6,-43,1.3,ink);
+  circle(0,-49,8,'#ffbe59');
+  line([[-8,-46],[10,-46]],'#ffbe59',4);
+  line([[0,-53],[0,-48]],'#db8647',2);
+  ctx.restore();
+}
+
+function gauge() {
+  if (!activeJob) return;
+  const x = clamp(garry.x-camera-90,8,viewWidth-188);
+  const y = ground-156;
+  rect(x,y,180,56,'#1b2232');
+  label('TIME THE REPAIR',x+90,y+18,12,'#fff1d9','center');
+  rect(x+12,y+29,156,12,'#606579');
+  const [low,high] = activeJob.band;
+  rect(x+12+156*low,y+29,156*(high-low),12,'#ffc764');
+  rect(x+10+156*needle(),y+25,4,20,feedback > 0 ? '#ff8583' : '#fff8e9');
+}
+
+function draw() {
+  ctx.setTransform(pixelScale,0,0,pixelScale,0,0);
+  skyline();
+  ctx.save();
+  ctx.translate(-camera,0);
+  street();
+  drawGarry();
+  ctx.restore();
+  gauge();
+}
+
+function resize() {
+  const bounds = canvas.getBoundingClientRect();
+  scale = Math.min(bounds.height/408,bounds.width/340);
+  viewWidth = bounds.width/scale;
+  viewHeight = bounds.height/scale;
+  const ratio = devicePixelRatio || 1;
+  pixelScale = scale*ratio;
+  canvas.width = Math.round(bounds.width*ratio);
+  canvas.height = Math.round(bounds.height*ratio);
+  camera = clamp(garry.x-viewWidth*.32,0,Math.max(0,cityEnd-viewWidth));
+  draw();
+}
+function frame(now) {
+  const elapsed = previous ? Math.max(0,(now-previous)/1000) : 0;
+  previous = now;
+  if (mode === 'playing') {
+    shiftElapsed = Math.min(shiftSeconds,shiftElapsed+elapsed);
+    if (shiftElapsed >= shiftSeconds) sunrise();
+    else step(Math.min(.04,elapsed));
+  }
+  updateClock();
+  draw();
+  requestAnimationFrame(frame);
+}
+const keyMap = {ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',ArrowUp:'jump',KeyW:'jump',Space:'jump',KeyE:'repair'};
+window.addEventListener('keydown', event => {
+  if (event.code === 'Escape') {
+    if (mode === 'paused') play();
+    else pause();
+    return;
+  }
+  const action = keyMap[event.code];
+  if (!action || mode !== 'playing' || (event.code === 'Space' && event.target.tagName === 'BUTTON')) return;
+  event.preventDefault();
+  if (action === 'left' || action === 'right') keys.add(action);
+  if (event.repeat) return;
+  if (action === 'jump') jumpBuffer = .13;
+  if (action === 'repair') repair();
+});
+window.addEventListener('keyup', event => {
+  const action = keyMap[event.code];
+  if (action) keys.delete(action);
+});
+window.addEventListener('blur', clearInput);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pause();
+});
+for (const id of ['left','right']) {
+  const control = byId(id);
+  control.addEventListener('pointerdown', event => {
+    if (mode !== 'playing') return;
+    event.preventDefault();
+    control.setPointerCapture(event.pointerId);
+    touch.set(event.pointerId,id);
+    control.classList.add('held');
+  });
+  for (const eventName of ['pointerup','pointercancel','lostpointercapture']) {
+    control.addEventListener(eventName,event => {
+      touch.delete(event.pointerId);
+      if (![...touch.values()].includes(id)) control.classList.remove('held');
+    });
+  }
+}
+byId('jump').addEventListener('click', () => { if (mode === 'playing') jumpBuffer = .13; });
+byId('repair').addEventListener('click',repair);
+byId('start').addEventListener('click',play);
+byId('pause').addEventListener('click',pause);
+level = unlocked;
+generateShift(level);
+updateHud();
+updateClock();
+if (level > 1) {
+  byId('ticket-title').textContent = 'Back on call, Garry.';
+  byId('ticket-copy').textContent = 'Your completed shifts are saved. Clear the next work order by sunrise.';
+  byId('start').textContent = 'Start shift ' + level;
+}
+new ResizeObserver(resize).observe(canvas);
+resize();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
